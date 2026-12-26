@@ -14,3 +14,6 @@ import ThermoCert.Hull.FastE2E_Li_Fe_O
 import ThermoCert.Hull.FastE2E_Li_Mn_O
 import ThermoCert.Pourbaix.CuH2O
 import ThermoCert.Pourbaix.FeH2O
+import ThermoCert.Pourbaix.NiH2O
+import ThermoCert.Pourbaix.CrH2O
+import ThermoCert.Pourbaix.AlH2O

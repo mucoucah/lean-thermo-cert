@@ -25,6 +25,7 @@ import Mathlib.Tactic.NormNum
 import Mathlib.Tactic.Ring
 import Mathlib.Algebra.BigOperators.Fin
 import Mathlib.Algebra.Order.BigOperators.Group.Finset
+import Mathlib.Algebra.Order.Ring.Abs
 
 namespace PourbaixChecker
 
@@ -249,5 +250,229 @@ theorem in_water_window_convex {m : ℕ} (x y lam : Fin m → ℚ)
 #print axioms strict_interior_of_bool
 #print axioms water_window_nonempty
 #print axioms in_water_window_convex
+
+/-! ### 5. Parametric Temperature (T) and Aqueous Activity (a_aq) Dependence -/
+
+/-- A parametric electrochemical species normalized per mole of metal M:
+  - `g0`: standard chemical potential contribution `(ΔG°_f - o * ΔG°_f(H2O)) / (m * F)` (V)
+  - `h`: proton stoichiometric coefficient per mole M, giving pH slope `-h * kN`
+  - `n`: electron stoichiometric coefficient per mole M, giving potential slope `-n`
+  - `isAqueous`: `true` for monomeric dissolved aqueous species (`+ kN * L`), `false` for pure solids (`0`). -/
+structure ParamSpecies where
+  g0 : ℚ
+  h : ℚ
+  n : ℚ
+  isAqueous : Bool
+  deriving DecidableEq
+
+/-- Indicator `1` for aqueous species and `0` for condensed solids. -/
+def aqInd (s : ParamSpecies) : ℚ := if s.isAqueous then 1 else 0
+
+/-- Specialize a `ParamSpecies` at thermal Nernst slope `kN = (R * T * ln 10) / F` (V)
+and log10 aqueous activity `L = log10(a_aq)` to a fixed `Species`. -/
+def ParamSpecies.toSpecies (s : ParamSpecies) (kN L : ℚ) : Species where
+  c := s.g0 + aqInd s * (kN * L)
+  a := -(s.h * kN)
+  b := -s.n
+
+/-- Parametric affine electrochemical grand potential `Φ_s(pH, E; kN, L)` (V per mole M). -/
+def phiParam (s : ParamSpecies) (kN L pH E : ℚ) : ℚ :=
+  phi (s.toSpecies kN L) pH E
+
+lemma phiParam_eq (s : ParamSpecies) (kN L pH E : ℚ) :
+    phiParam s kN L pH E = s.g0 + aqInd s * (kN * L) - s.h * kN * pH - s.n * E := by
+  unfold phiParam ParamSpecies.toSpecies phi
+  ring
+
+/-- **Solid–solid activity invariance (potential difference):**
+The grand-potential difference between two condensed solids is independent of aqueous activity `L`. -/
+theorem solid_solid_activity_invariant (s t : ParamSpecies)
+    (hs : s.isAqueous = false) (ht : t.isAqueous = false)
+    (kN L1 L2 pH E : ℚ) :
+    phiParam s kN L1 pH E - phiParam t kN L1 pH E =
+      phiParam s kN L2 pH E - phiParam t kN L2 pH E := by
+  simp [phiParam_eq, aqInd, hs, ht]
+
+/-- **Solid–solid activity invariance (dominance):**
+Dominance between two condensed solids is invariant under arbitrary changes in aqueous activity `L`. -/
+theorem solid_solid_dom_activity_invariant (s t : ParamSpecies)
+    (hs : s.isAqueous = false) (ht : t.isAqueous = false)
+    (kN L1 L2 pH E : ℚ) :
+    phiParam s kN L1 pH E ≤ phiParam t kN L1 pH E ↔
+      phiParam s kN L2 pH E ≤ phiParam t kN L2 pH E := by
+  simp [phiParam_eq, aqInd, hs, ht]
+
+/-- **Aqueous chemical potential shift:** Changing `log10(a_aq)` from `L1` to `L2` shifts an
+aqueous species' grand potential by `kN * (L2 - L1)`. -/
+theorem aqueous_activity_shift (a : ParamSpecies) (ha : a.isAqueous = true)
+    (kN L1 L2 pH E : ℚ) :
+    phiParam a kN L2 pH E - phiParam a kN L1 pH E = kN * (L2 - L1) := by
+  simp [phiParam_eq, aqInd, ha]
+  ring
+
+/-- **Solid–aqueous activity monotonicity:** For `kN > 0`, increasing aqueous activity `L1 ≤ L2`
+monotonically preserves and widens solid dominance over an aqueous species (shrinking dissolution). -/
+theorem solid_aqueous_activity_mono (s a : ParamSpecies)
+    (hs : s.isAqueous = false) (ha : a.isAqueous = true)
+    (kN L1 L2 pH E : ℚ) (hk : 0 < kN) (hL : L1 ≤ L2)
+    (hdom : phiParam s kN L1 pH E ≤ phiParam a kN L1 pH E) :
+    phiParam s kN L2 pH E ≤ phiParam a kN L2 pH E := by
+  simp only [phiParam_eq, aqInd, hs, ha, Bool.false_eq_true, ↓reduceIte, zero_mul, one_mul,
+    add_zero] at hdom ⊢
+  have hmul : kN * L1 ≤ kN * L2 := mul_le_mul_of_nonneg_left hL (le_of_lt hk)
+  linarith
+
+/-- **Exact vertical (acid-base) solid–aqueous pH shift:**
+When `s.n = a.n` (`Δn = 0`) and `s.h ≠ a.h`, changing `L` from `L1` to `L2` shifts the
+equilibrium pH by `-(L2 - L1) / (s.h - a.h)` (independent of `kN ≠ 0`). -/
+theorem solid_aqueous_vertical_pH_shift (s a : ParamSpecies)
+    (hs : s.isAqueous = false) (ha : a.isAqueous = true)
+    (hn : s.n = a.n) (hh : s.h ≠ a.h)
+    (kN L1 L2 pH1 pH2 E1 E2 : ℚ) (hk : kN ≠ 0)
+    (heq1 : phiParam s kN L1 pH1 E1 = phiParam a kN L1 pH1 E1)
+    (heq2 : phiParam s kN L2 pH2 E2 = phiParam a kN L2 pH2 E2) :
+    pH2 - pH1 = -(L2 - L1) / (s.h - a.h) := by
+  simp only [phiParam_eq, aqInd, hs, ha, Bool.false_eq_true, ↓reduceIte, zero_mul, one_mul,
+    add_zero, hn] at heq1 heq2
+  have hdiff : kN * ((s.h - a.h) * (pH2 - pH1)) = kN * (-(L2 - L1)) := by linarith
+  have hcancel : (s.h - a.h) * (pH2 - pH1) = -(L2 - L1) := mul_left_cancel₀ hk hdiff
+  have hne : s.h - a.h ≠ 0 := sub_ne_zero.mpr hh
+  exact (eq_div_iff hne).mpr (by linarith)
+
+/-- **Exact sloped (redox) solid–aqueous potential shift:**
+When `s.n ≠ a.n`, changing `L` from `L1` to `L2` at fixed `pH` shifts the equilibrium
+potential by `-kN * (L2 - L1) / (s.n - a.n)`. -/
+theorem solid_aqueous_sloped_E_shift (s a : ParamSpecies)
+    (hs : s.isAqueous = false) (ha : a.isAqueous = true)
+    (hn : s.n ≠ a.n)
+    (kN L1 L2 pH E1 E2 : ℚ)
+    (heq1 : phiParam s kN L1 pH E1 = phiParam a kN L1 pH E1)
+    (heq2 : phiParam s kN L2 pH E2 = phiParam a kN L2 pH E2) :
+    E2 - E1 = -kN * (L2 - L1) / (s.n - a.n) := by
+  simp only [phiParam_eq, aqInd, hs, ha, Bool.false_eq_true, ↓reduceIte, zero_mul, one_mul,
+    add_zero] at heq1 heq2
+  have hdiff : (E2 - E1) * (s.n - a.n) = -kN * (L2 - L1) := by linarith
+  exact (eq_div_iff (sub_ne_zero.mpr hn)).mpr hdiff
+
+/-- **Temperature-slope monotonicity (Nernst pH slope):**
+For `kN1 ≤ kN2` (higher temperature `T2 ≥ T1` under constant-ΔG° Ulich approximation),
+any equilibrium boundary with nonnegative proton-to-electron ratio `(s.h - t.h) / (s.n - t.n) ≥ 0`
+becomes monotonically steeper (more negative slope `-((s.h - t.h)/(s.n - t.n)) * kN`). -/
+theorem nernst_pH_slope_temp_mono (s t : ParamSpecies) (kN1 kN2 : ℚ)
+    (hk : kN1 ≤ kN2) (hr : 0 ≤ (s.h - t.h) / (s.n - t.n)) :
+    -((s.h - t.h) / (s.n - t.n)) * kN2 ≤ -((s.h - t.h) / (s.n - t.n)) * kN1 := by
+  have hmul : (s.h - t.h) / (s.n - t.n) * kN1 ≤ (s.h - t.h) / (s.n - t.n) * kN2 :=
+    mul_le_mul_of_nonneg_left hk hr
+  linarith
+
+/-- **Temperature monotonicity of aqueous activity term:**
+For dilute solutions `L ≤ 0` (`a_aq ≤ 1 M`), raising temperature (`kN1 ≤ kN2`) lowers `kN * L`. -/
+theorem aqueous_activity_temp_mono (kN1 kN2 L : ℚ) (hk : kN1 ≤ kN2) (hL : L ≤ 0) :
+    kN2 * L ≤ kN1 * L := by
+  nlinarith
+
+/-- **Temperature monotonicity of aqueous dissolution:**
+For a solid `s` and aqueous species `a`, when `L + (s.h - a.h) * pH ≤ 0` (in particular for
+pure metal/ion dissolution `s.h = a.h = 0` with `L ≤ 0`), raising temperature (`kN1 ≤ kN2`)
+preserves and expands aqueous dominance over the solid. -/
+theorem solid_aqueous_temp_dissolution_mono (s a : ParamSpecies)
+    (hs : s.isAqueous = false) (ha : a.isAqueous = true)
+    (kN1 kN2 L pH E : ℚ) (hk : kN1 ≤ kN2)
+    (hcoeff : L + (s.h - a.h) * pH ≤ 0)
+    (hdom : phiParam a kN1 L pH E ≤ phiParam s kN1 L pH E) :
+    phiParam a kN2 L pH E ≤ phiParam s kN2 L pH E := by
+  simp only [phiParam_eq, aqInd, hs, ha, Bool.false_eq_true, ↓reduceIte, zero_mul, one_mul,
+    add_zero] at hdom ⊢
+  have hprod : (kN2 - kN1) * (L + (s.h - a.h) * pH) ≤ 0 :=
+    mul_nonpos_of_nonneg_of_nonpos (sub_nonneg.mpr hk) hcoeff
+  linarith
+
+/-- Parametric lower water stability line (HER): `E_HER(pH; kN) = -kN * pH`. -/
+def E_HER_param (kN pH : ℚ) : ℚ := -kN * pH
+
+/-- Parametric upper water stability line (OER): `E_OER(pH; kN) = E_OER_0 - kN * pH`. -/
+def E_OER_param (kN pH : ℚ) : ℚ := E_OER_0 - kN * pH
+
+/-- **Water-window temperature monotonicity:** For `kN1 ≤ kN2` and `pH ≥ 0`, both HER and OER
+lines shift monotonically downward with increasing temperature. -/
+theorem water_window_temp_slope_mono (kN1 kN2 pH : ℚ) (hk : kN1 ≤ kN2) (hpH : 0 ≤ pH) :
+    E_HER_param kN2 pH ≤ E_HER_param kN1 pH ∧ E_OER_param kN2 pH ≤ E_OER_param kN1 pH := by
+  unfold E_HER_param E_OER_param
+  have hmul : kN1 * pH ≤ kN2 * pH := mul_le_mul_of_nonneg_right hk hpH
+  constructor <;> linarith
+
+/-- Under the constant-ΔG° Ulich approximation, the vertical water-window width is `E_OER_0`. -/
+theorem water_window_param_width (kN pH : ℚ) :
+    E_OER_param kN pH - E_HER_param kN pH = E_OER_0 := by
+  unfold E_OER_param E_HER_param
+  ring
+
+/-- **Exact perturbation identity** for the grand-potential gap `Φ_t - Φ_s` between baseline
+`(kN0, L0)` and perturbed parameters `(kN1, L1)`. -/
+theorem phiParam_diff_perturbation (s t : ParamSpecies) (kN0 L0 kN1 L1 pH E : ℚ) :
+    (phiParam t kN1 L1 pH E - phiParam s kN1 L1 pH E) -
+      (phiParam t kN0 L0 pH E - phiParam s kN0 L0 pH E) =
+    (aqInd t - aqInd s) * (kN1 * L1 - kN0 * L0) - (t.h - s.h) * (kN1 - kN0) * pH := by
+  simp only [phiParam_eq]
+  ring
+
+/-- **Parametric polygon dominance robustness:**
+If species `s` dominates competitor `t` at every vertex `(x k, y k)` of a convex polygon with
+margin `≥ δ` at baseline `(kN0, L0)`, and the parameter perturbation `(kN1, L1)` satisfies
+`|kN1 - kN0| ≤ ε_k`, `|kN1 * L1 - kN0 * L0| ≤ ε_a`, `|x k| ≤ M_pH`, with
+`|aqInd t - aqInd s| * ε_a + |t.h - s.h| * ε_k * M_pH ≤ δ`,
+then `s` continues to dominate `t` at EVERY convex combination of the polygon's vertices. -/
+theorem param_region_dominance_robust {m : ℕ} (s t : ParamSpecies)
+    (kN0 L0 kN1 L1 δ ε_k ε_a M_pH : ℚ)
+    (x y lam : Fin m → ℚ)
+    (hmargin : ∀ k, δ ≤ phiParam t kN0 L0 (x k) (y k) - phiParam s kN0 L0 (x k) (y k))
+    (hεk : 0 ≤ ε_k)
+    (hk_bd : |kN1 - kN0| ≤ ε_k)
+    (ha_bd : |kN1 * L1 - kN0 * L0| ≤ ε_a)
+    (hpH_bd : ∀ k, |x k| ≤ M_pH)
+    (hδ : |aqInd t - aqInd s| * ε_a + |t.h - s.h| * ε_k * M_pH ≤ δ)
+    (hlam : ∀ k, 0 ≤ lam k) (hsum : ∑ k, lam k = 1) :
+    phiParam s kN1 L1 (∑ k, lam k * x k) (∑ k, lam k * y k) ≤
+      phiParam t kN1 L1 (∑ k, lam k * x k) (∑ k, lam k * y k) := by
+  have hvert : ∀ k, phi (s.toSpecies kN1 L1) (x k) (y k) ≤ phi (t.toSpecies kN1 L1) (x k) (y k) := by
+    intro k
+    change phiParam s kN1 L1 (x k) (y k) ≤ phiParam t kN1 L1 (x k) (y k)
+    have hpert := phiParam_diff_perturbation s t kN0 L0 kN1 L1 (x k) (y k)
+    have hterm1 : |(aqInd t - aqInd s) * (kN1 * L1 - kN0 * L0)| ≤ |aqInd t - aqInd s| * ε_a := by
+      rw [abs_mul]
+      exact mul_le_mul_of_nonneg_left ha_bd (abs_nonneg _)
+    have hterm2 : |(t.h - s.h) * (kN1 - kN0) * x k| ≤ |t.h - s.h| * ε_k * M_pH := by
+      rw [abs_mul, abs_mul]
+      have h1 : |t.h - s.h| * |kN1 - kN0| ≤ |t.h - s.h| * ε_k :=
+        mul_le_mul_of_nonneg_left hk_bd (abs_nonneg _)
+      have h2 : |t.h - s.h| * |kN1 - kN0| * |x k| ≤ |t.h - s.h| * ε_k * M_pH :=
+        mul_le_mul h1 (hpH_bd k) (abs_nonneg _) (mul_nonneg (abs_nonneg _) hεk)
+      exact h2
+    have hshift_abs :
+        |(aqInd t - aqInd s) * (kN1 * L1 - kN0 * L0) - (t.h - s.h) * (kN1 - kN0) * x k| ≤ δ := by
+      calc |(aqInd t - aqInd s) * (kN1 * L1 - kN0 * L0) - (t.h - s.h) * (kN1 - kN0) * x k|
+          ≤ |(aqInd t - aqInd s) * (kN1 * L1 - kN0 * L0)| + |(t.h - s.h) * (kN1 - kN0) * x k| :=
+            abs_sub _ _
+        _ ≤ |aqInd t - aqInd s| * ε_a + |t.h - s.h| * ε_k * M_pH := add_le_add hterm1 hterm2
+        _ ≤ δ := hδ
+    have hneg : -δ ≤ (aqInd t - aqInd s) * (kN1 * L1 - kN0 * L0) - (t.h - s.h) * (kN1 - kN0) * x k :=
+      (abs_le.mp hshift_abs).1
+    have hm := hmargin k
+    linarith
+  exact region_dominance (s.toSpecies kN1 L1) (t.toSpecies kN1 L1) x y lam hvert hlam hsum
+
+#print axioms solid_solid_activity_invariant
+#print axioms solid_solid_dom_activity_invariant
+#print axioms aqueous_activity_shift
+#print axioms solid_aqueous_activity_mono
+#print axioms solid_aqueous_vertical_pH_shift
+#print axioms solid_aqueous_sloped_E_shift
+#print axioms nernst_pH_slope_temp_mono
+#print axioms aqueous_activity_temp_mono
+#print axioms solid_aqueous_temp_dissolution_mono
+#print axioms water_window_temp_slope_mono
+#print axioms water_window_param_width
+#print axioms phiParam_diff_perturbation
+#print axioms param_region_dominance_robust
 
 end PourbaixChecker

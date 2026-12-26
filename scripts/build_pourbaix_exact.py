@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Phase 4: Exact-Rational Aqueous Pourbaix (pH-E) Diagram Solver & Lean 4 Certificate Generator.
-Thermodynamic data: jedick/CHNOSZ OBIGT database (298.15 K, 1 bar, cal/mol), verified directly from
-https://raw.githubusercontent.com/jedick/CHNOSZ/master/inst/extdata/OBIGT/{inorganic_aq,inorganic_cr,SUPCRT92}.csv
-and R/water.R (JOH92).
+Exact-Rational Aqueous Pourbaix (pH-E) Diagram Solver & Lean 4 Certificate Generator.
+Thermodynamic data (298.15 K, 1 bar):
+- jedick/CHNOSZ OBIGT database (inorganic_aq.csv, inorganic_cr.csv, SUPCRT92.csv, R/water.R)
+- Official NIST-JANAF Thermochemical Tables (Chase 1998, Cr-001.txt & Cr-014.txt) for Cr(cr) and Cr2O3(cr).
 """
 from fractions import Fraction
 import json, os, sys
@@ -13,6 +13,7 @@ CAL_TO_J = Fraction(4184, 1000)                # exact thermochemical calorie
 FARADAY  = Fraction(9648533212, 100000)        # CODATA 2018 exact F (C/mol)
 KN       = Fraction(5916, 100000)              # RT ln(10) / F at 298.15 K (V)
 G_H2O    = Fraction(-5668771, 100)             # cal/mol (JOH92, CHNOSZ R/water.R)
+G_H2O_J  = G_H2O * CAL_TO_J                    # exact J/mol
 E_OER_0  = (-G_H2O * CAL_TO_J) / (2 * FARADAY) # exact rational ~1.229106 V
 LOG10_A  = -6                                  # standard dissolved ion activity 10^-6 M
 
@@ -24,8 +25,10 @@ BOX = [(PH_MIN, E_MIN), (PH_MAX, E_MIN), (PH_MAX, E_MAX), (PH_MIN, E_MAX)]
 SYSTEMS = {
     "Cu_H2O": {
         "metal": "Cu",
+        "phase_label": "Phase 4",
+        "data_source": "jedick/CHNOSZ OBIGT (HDNB78, RHF78.2, SH88, JOH92, SSWS97, MGN03, LS20, AZ23).",
         "species": [
-            # (lean_id, display, m, o, h, q, is_aq, G_cal_mol, ref)
+            # (lean_id, display, m, o, h, q, is_aq, G_val, ref[, unit])
             ("Cu",     "Cu(cr)",      1, 0, 0,  0, False, Fraction(0),      "HDNB78"),
             ("Cu2O",   "Cu2O(cr)",    2, 1, 0,  0, False, Fraction(-35384), "HDNB78"),
             ("CuO",    "CuO(cr)",     1, 1, 0,  0, False, Fraction(-30568), "HDNB78"),
@@ -38,6 +41,8 @@ SYSTEMS = {
     },
     "Fe_H2O": {
         "metal": "Fe",
+        "phase_label": "Phase 4",
+        "data_source": "jedick/CHNOSZ OBIGT (HDNB78, RHF78.2, SH88, JOH92, SSWS97, MGN03, LS20, AZ23).",
         "species": [
             ("Fe",     "Fe(cr)",       1, 0, 0,  0, False, Fraction(0),       "RHF78.2"),
             ("Fe3O4",  "Fe3O4(cr)",    3, 4, 0,  0, False, Fraction(-242574), "HDNB78"),
@@ -51,11 +56,64 @@ SYSTEMS = {
             ("FeO2m",  "FeO2-(aq)",    1, 2, 0, -1, True,  Fraction(-88000),  "SSWS97"),
         ],
     },
+    "Ni_H2O": {
+        "metal": "Ni",
+        "phase_label": "Phase 6",
+        "data_source": "jedick/CHNOSZ OBIGT (HDNB78, SH88, JOH92, SSWS97).",
+        "species": [
+            ("Ni",     "Ni(cr)",      1, 0, 0,  0, False, Fraction(0),      "HDNB78", "cal"),
+            ("NiO",    "NiO(cr)",     1, 1, 0,  0, False, Fraction(-50573), "HDNB78", "cal"),
+            ("Ni2p",   "Ni2+(aq)",    1, 0, 0,  2, True,  Fraction(-10900), "SH88",   "cal"),
+            ("NiOHp",  "NiOH+(aq)",   1, 1, 1,  1, True,  Fraction(-52850), "SSWS97", "cal"),
+            ("NiOaq",  "NiO(aq)",     1, 1, 0,  0, True,  Fraction(-39340), "SSWS97", "cal"),
+            ("HNiO2m", "HNiO2-(aq)",  1, 2, 1, -1, True,  Fraction(-81980), "SSWS97", "cal"),
+            ("NiO2m2", "NiO2^2-(aq)", 1, 2, 0, -2, True,  Fraction(-64200), "SSWS97", "cal"),
+        ],
+    },
+    "Cr_H2O": {
+        "metal": "Cr",
+        "phase_label": "Phase 6",
+        "data_source": "jedick/CHNOSZ OBIGT (JOH92, SSWS97) for aqueous ions; NIST-JANAF Thermochemical Tables (Chase 1998, Cr-001 & Cr-014) for Cr(cr) and Cr2O3(cr).",
+        "species": [
+            ("Cr",      "Cr(cr)",      1, 0, 0,  0, False, Fraction(0),        "NIST-JANAF98", "J"),
+            ("Cr2O3",   "Cr2O3(cr)",   2, 3, 0,  0, False, Fraction(-1053066), "NIST-JANAF98", "J"),
+            ("Cr2p",    "Cr2+(aq)",    1, 0, 0,  2, True,  Fraction(-39400),   "SSWS97",       "cal"),
+            ("Cr3p",    "Cr3+(aq)",    1, 0, 0,  3, True,  Fraction(-49300),   "SSWS97",       "cal"),
+            ("CrOH2p",  "CrOH^2+(aq)", 1, 1, 1,  2, True,  Fraction(-100500),  "SSWS97",       "cal"),
+            ("CrOp",    "CrO+(aq)",    1, 1, 0,  1, True,  Fraction(-92800),   "SSWS97",       "cal"),
+            ("HCrO2",   "HCrO2(aq)",   1, 2, 1,  0, True,  Fraction(-138100),  "SSWS97",       "cal"),
+            ("CrO2m",   "CrO2-(aq)",   1, 2, 0, -1, True,  Fraction(-125300),  "SSWS97",       "cal"),
+            ("HCrO4m",  "HCrO4-(aq)",  1, 4, 1, -1, True,  Fraction(-183700),  "SSWS97",       "cal"),
+            ("CrO4m2",  "CrO4^2-(aq)", 1, 4, 0, -2, True,  Fraction(-174800),  "SSWS97",       "cal"),
+        ],
+    },
+    "Al_H2O": {
+        "metal": "Al",
+        "phase_label": "Phase 6",
+        "data_source": "jedick/CHNOSZ OBIGT (RH95, RHF78.3, HRA91, HDNB78, JOH92, TS01).",
+        "species": [
+            ("Al",       "Al(cr)",         1, 0, 0,  0, False, Fraction(0),        "RH95",    "J"),
+            ("AlOH3cr",  "Al(OH)3(cr)",    1, 3, 3,  0, False, Fraction(-1154889), "RHF78.3", "J"),
+            ("AlOOHbhm", "AlOOH_bhm(cr)",  1, 2, 1,  0, False, Fraction(-918400),  "HRA91",   "J"),
+            ("Al2O3",    "Al2O3(cr)",      2, 3, 0,  0, False, Fraction(-374824),  "HDNB78",  "cal"),
+            ("AlOOHdsp", "AlOOH_dsp(cr)",  1, 2, 1,  0, False, Fraction(-218402),  "HDNB78",  "cal"),
+            ("Al3p",     "Al3+(aq)",       1, 0, 0,  3, True,  Fraction(-116510),  "TS01",    "cal"),
+            ("AlOH2p",   "AlOH^2+(aq)",    1, 1, 1,  2, True,  Fraction(-166425),  "TS01",    "cal"),
+            ("AlOH2p1",  "Al(OH)2+(aq)",   1, 2, 2,  1, True,  Fraction(-214987),  "TS01",    "cal"),
+            ("AlOH3aq",  "Al(OH)3(aq)",    1, 3, 3,  0, True,  Fraction(-263321),  "TS01",    "cal"),
+            ("AlOH4m",   "Al(OH)4-(aq)",   1, 4, 4, -1, True,  Fraction(-312087),  "TS01",    "cal"),
+        ],
+    },
 }
 
-def species_coeffs(m, o, h, q, is_aq, G_cal):
+def species_coeffs(m, o, h, q, is_aq, G_val, unit="cal"):
     # phi(pH, E) = c + a*pH + b*E (in V per mole metal)
-    dG_J = (G_cal - o * G_H2O) * CAL_TO_J
+    if unit == "cal":
+        dG_J = (G_val - o * G_H2O) * CAL_TO_J
+    elif unit == "J":
+        dG_J = G_val - o * G_H2O_J
+    else:
+        raise ValueError(f"Unsupported unit: {unit}")
     c = dG_J / (m * FARADAY)
     if is_aq:
         c += (KN * LOG10_A) / m
@@ -121,14 +179,18 @@ def q_lean(q: Fraction) -> str:
 def pt_lean(p) -> str:
     return f"({q_lean(p[0])}, {q_lean(p[1])})"
 
-def solve_system(sys_name, cfg, out_dir):
+def solve_system(sys_name, cfg, out_dir, write_summary=False):
     sp_list = []
     for row in cfg["species"]:
-        lid, disp, m, o, h, q, is_aq, G_cal, ref = row
-        c, a, b = species_coeffs(m, o, h, q, is_aq, G_cal)
+        if len(row) == 9:
+            lid, disp, m, o, h, q, is_aq, G_val, ref = row
+            unit = "cal"
+        else:
+            lid, disp, m, o, h, q, is_aq, G_val, ref, unit = row
+        c, a, b = species_coeffs(m, o, h, q, is_aq, G_val, unit)
         sp_list.append({
             "id": lid, "display": disp, "m": m, "o": o, "h": h, "q": q,
-            "is_aq": is_aq, "G_cal": G_cal, "ref": ref,
+            "is_aq": is_aq, "G_val": G_val, "unit": unit, "ref": ref,
             "coeffs": (c, a, b),
         })
 
@@ -172,7 +234,6 @@ def solve_system(sys_name, cfg, out_dir):
                     if v not in on_both:
                         on_both.append(v)
             if len(on_both) >= 2:
-                # Take the two extreme points
                 on_both.sort()
                 v1, v2 = on_both[0], on_both[-1]
                 c1, a1, b1 = s1["coeffs"]
@@ -193,26 +254,26 @@ def solve_system(sys_name, cfg, out_dir):
                     "kind": kind, "params": params, "eq_str": eq_str,
                 })
 
-    # Print summary
     print(f"=== {sys_name} (a_aq = 10^{LOG10_A} M, 298.15 K) ===")
     print(f"  Stable species ({len(stable)}/{len(sp_list)}): {[s['display'] for s in stable]}")
     print(f"  Unstable in box ({len(unstable)}): {[s['display'] for s in unstable]}")
     print(f"  Exact area partition: sum(2*Area) = {total_a2} == box 2*Area = {box_a2}")
     print(f"  Water-window stable ({sum(1 for s in stable if s['water_poly'])}): {[s['display'] for s in stable if s['water_poly']]}")
     for s in stable:
-        print(f"    {s['display']:12s} | verts={len(s['poly'])} | area={float(s['area2']/2):6.3f} | water_area={float(s['water_area2']/2):6.3f}")
+        print(f"    {s['display']:14s} | verts={len(s['poly'])} | area={float(s['area2']/2):6.3f} | water_area={float(s['water_area2']/2):6.3f}")
     print(f"  Shared boundaries ({len(edges)}):")
     for e in edges:
         print(f"    {e['s1']['display']} / {e['s2']['display']}: {e['eq_str']}  from ({float(e['v1'][0]):.2f}, {float(e['v1'][1]):.3f}) to ({float(e['v2'][0]):.2f}, {float(e['v2'][1]):.3f})")
 
-    # Emit Lean 4 certificate file
     ns = f"Cert_Pourbaix_{sys_name}"
+    phase_lbl = cfg.get("phase_label", "Phase 6")
+    data_src = cfg.get("data_source", "jedick/CHNOSZ OBIGT.")
     lines = []
     lines.append(f"import ThermoCert.PourbaixChecker")
     lines.append("")
-    lines.append(f"/-! Phase 4 End-to-End Kernel-Verified Aqueous Pourbaix Certificate: {sys_name}")
+    lines.append(f"/-! {phase_lbl} End-to-End Kernel-Verified Aqueous Pourbaix Certificate: {sys_name}")
     lines.append(f"Conditions: T = 298.15 K, P = 1 bar, a_aq = 10^({LOG10_A}) M, domain [0, 14] x [-2, 2] V (SHE).")
-    lines.append(f"Data source: jedick/CHNOSZ OBIGT (HDNB78, RHF78.2, SH88, JOH92, SSWS97, MGN03, LS20, AZ23).")
+    lines.append(f"Data source: {data_src}")
     lines.append(f"0 sorry, 0 native_decide, standard axioms only. -/")
     lines.append("set_option maxRecDepth 100000")
     lines.append("set_option maxHeartbeats 0")
@@ -221,10 +282,9 @@ def solve_system(sys_name, cfg, out_dir):
     lines.append("open Finset PourbaixChecker")
     lines.append("")
 
-    # Define all species
     for s in sp_list:
         c, a, b = s["coeffs"]
-        lines.append(f"/-- {s['display']} (ΔG°_f = {s['G_cal']} cal/mol, ref: {s['ref']}) -/")
+        lines.append(f"/-- {s['display']} (ΔG°_f = {s['G_val']} {s['unit']}/mol, ref: {s['ref']}) -/")
         lines.append(f"def sp_{s['id']} : Species := ⟨{q_lean(c)}, {q_lean(a)}, {q_lean(b)}⟩")
     lines.append("")
     lines.append("def allSpecies : List Species := [" + ", ".join(f"sp_{s['id']}" for s in sp_list) + "]")
@@ -232,7 +292,6 @@ def solve_system(sys_name, cfg, out_dir):
 
     axioms = []
 
-    # Define polygons, region dominance, strict interior dominance, water window
     for s in stable:
         sid = s["id"]
         lines.append(f"def poly_{sid} : List Pt := [" + ", ".join(pt_lean(v) for v in s["poly"]) + "]")
@@ -269,7 +328,6 @@ def solve_system(sys_name, cfg, out_dir):
             axioms.append(f"water_stable_{sid}")
         lines.append("")
 
-    # Boundary edges
     for e in edges:
         id1, id2 = e["s1"]["id"], e["s2"]["id"]
         v1, v2 = e["v1"], e["v2"]
@@ -299,7 +357,6 @@ def solve_system(sys_name, cfg, out_dir):
         axioms.append(f"boundary_line_{id1}_{id2}")
         lines.append("")
 
-    # Exact domain area partition theorem (2 * Area via shoelace = 112)
     lines.append("def shoelace2 : List Pt → ℚ")
     lines.append("  | [] => 0")
     lines.append("  | p0 :: rest =>")
@@ -319,50 +376,60 @@ def solve_system(sys_name, cfg, out_dir):
     lines.append("")
     lines.append(f"end {ns}")
 
-    file_stem = {"Cu_H2O": "CuH2O", "Fe_H2O": "FeH2O"}.get(sys_name, ns)
+    file_stem = {
+        "Cu_H2O": "CuH2O",
+        "Fe_H2O": "FeH2O",
+        "Ni_H2O": "NiH2O",
+        "Cr_H2O": "CrH2O",
+        "Al_H2O": "AlH2O",
+    }.get(sys_name, ns)
     lean_path = os.path.join(out_dir, f"{file_stem}.lean")
     open(lean_path, "w").write("\n".join(lines) + "\n")
 
-    # Save exact JSON summary
-    summary = {
-        "system": sys_name,
-        "T_K": 298.15,
-        "a_aq": f"1e{LOG10_A}",
-        "kN_V": str(KN),
-        "E_OER_0_V": float(E_OER_0),
-        "E_OER_0_exact": str(E_OER_0),
-        "box_area": float(box_a2 / 2),
-        "stable_species": [
-            {
-                "id": s["id"], "display": s["display"], "G_cal_mol": str(s["G_cal"]), "ref": s["ref"],
-                "phi_c": str(s["coeffs"][0]), "phi_a": str(s["coeffs"][1]), "phi_b": str(s["coeffs"][2]),
-                "vertices_exact": [[str(v[0]), str(v[1])] for v in s["poly"]],
-                "vertices_float": [[round(float(v[0]), 4), round(float(v[1]), 4)] for v in s["poly"]],
-                "area": float(s["area2"] / 2),
-                "water_stable": bool(s["water_poly"]),
-                "water_area": float(s["water_area2"] / 2),
-            } for s in stable
-        ],
-        "unstable_species": [
-            {"id": s["id"], "display": s["display"], "G_cal_mol": str(s["G_cal"]), "ref": s["ref"]}
-            for s in unstable
-        ],
-        "boundaries": [
-            {
-                "s1": e["s1"]["display"], "s2": e["s2"]["display"], "kind": e["kind"],
-                "equation": e["eq_str"],
-                "v1_float": [round(float(e["v1"][0]), 4), round(float(e["v1"][1]), 4)],
-                "v2_float": [round(float(e["v2"][0]), 4), round(float(e["v2"][1]), 4)],
-            } for e in edges
-        ],
-    }
-    json_path = os.path.join(out_dir, f"pourbaix_{sys_name}_summary.json")
-    open(json_path, "w").write(json.dumps(summary, indent=2) + "\n")
-    print(f"  Wrote {lean_path} ({len(axioms)} theorems) and {json_path}")
+    if write_summary:
+        summary = {
+            "system": sys_name,
+            "T_K": 298.15,
+            "a_aq": f"1e{LOG10_A}",
+            "kN_V": str(KN),
+            "E_OER_0_V": float(E_OER_0),
+            "E_OER_0_exact": str(E_OER_0),
+            "box_area": float(box_a2 / 2),
+            "stable_species": [
+                {
+                    "id": s["id"], "display": s["display"], "G_val": str(s["G_val"]), "unit": s["unit"], "ref": s["ref"],
+                    "phi_c": str(s["coeffs"][0]), "phi_a": str(s["coeffs"][1]), "phi_b": str(s["coeffs"][2]),
+                    "vertices_exact": [[str(v[0]), str(v[1])] for v in s["poly"]],
+                    "vertices_float": [[round(float(v[0]), 4), round(float(v[1]), 4)] for v in s["poly"]],
+                    "area": float(s["area2"] / 2),
+                    "water_stable": bool(s["water_poly"]),
+                    "water_area": float(s["water_area2"] / 2),
+                } for s in stable
+            ],
+            "unstable_species": [
+                {"id": s["id"], "display": s["display"], "G_val": str(s["G_val"]), "unit": s["unit"], "ref": s["ref"]}
+                for s in unstable
+            ],
+            "boundaries": [
+                {
+                    "s1": e["s1"]["display"], "s2": e["s2"]["display"], "kind": e["kind"],
+                    "equation": e["eq_str"],
+                    "v1_float": [round(float(e["v1"][0]), 4), round(float(e["v1"][1]), 4)],
+                    "v2_float": [round(float(e["v2"][0]), 4), round(float(e["v2"][1]), 4)],
+                } for e in edges
+            ],
+        }
+        json_path = os.path.join(out_dir, f"pourbaix_{sys_name}_summary.json")
+        open(json_path, "w").write(json.dumps(summary, indent=2) + "\n")
+        print(f"  Wrote {lean_path} ({len(axioms)} theorems) and {json_path}")
+    else:
+        print(f"  Wrote {lean_path} ({len(axioms)} theorems)")
 
 if __name__ == "__main__":
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    write_summary = "--write-summary" in sys.argv[1:]
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    out_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, "ThermoCert", "Pourbaix")
+    out_dir = args[0] if args else os.path.join(root, "ThermoCert", "Pourbaix")
     os.makedirs(out_dir, exist_ok=True)
     for name, cfg in SYSTEMS.items():
-        solve_system(name, cfg, out_dir)
+        solve_system(name, cfg, out_dir, write_summary=write_summary)
